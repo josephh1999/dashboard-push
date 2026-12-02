@@ -61,4 +61,4 @@ async def notify(req: Request, x_notify_secret: str = Header(default="")):
             LAST["at"] = int(time.time())
     for ep in gone:
         subs.pop(ep, None)
-    return {"ok": true, "sent": sent, "removed": len(gone), "subs": len(subs), "last_error": LAST}
+    return {"ok": True, "sent": sent, "removed": len(gone), "subs": len(subs), "last_error": LAST}
