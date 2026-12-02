@@ -15,6 +15,7 @@ GH_TOKEN = os.environ.get("GH_TOKEN", "")
 GH_REPO = "josephh1999/dashboard-push"
 GH_FILE = "subs.json"
 GH_ENTRIES = "entries.json"
+GH_EVENTS = "events.json"
 
 # --- VAPID keys: fixed via env (survive restarts); generated only as fallback ---
 _priv_b64 = os.environ.get("VAPID_PRIVATE_B64", "")
@@ -128,6 +129,52 @@ def save_entries():
 
 load_entries()
 
+events = []  # activity feed: every add/edit/delete across the dashboards
+
+def load_events():
+    if not GH_TOKEN:
+        return
+    try:
+        data = gh_get_file(GH_EVENTS)
+        raw = base64.b64decode(data["content"]).decode()
+        events.extend(json.loads(raw))
+    except Exception as e:
+        LAST["error"] = "load_events: %s: %s" % (type(e).__name__, e)
+        LAST["at"] = int(time.time())
+
+def save_events():
+    if not GH_TOKEN:
+        return
+    try:
+        gh_put_file(GH_EVENTS, events, "update events")
+    except Exception as e:
+        LAST["error"] = "save_events: %s: %s" % (type(e).__name__, e)
+        LAST["at"] = int(time.time())
+
+load_events()
+
+def now_ny():
+    from datetime import datetime
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("America/New_York"))
+    except Exception:
+        return datetime.now()
+
+def log_event(kind, entry, actor):
+    now = now_ny()
+    events.append({"id": "v%d" % int(time.time() * 1000),
+                   "kind": kind,
+                   "entry_id": entry.get("id", ""),
+                   "title": entry.get("title", "") or (entry.get("text", "")[:40]),
+                   "text": entry.get("text", ""),
+                   "account": entry.get("account", ""),
+                   "section": entry.get("section", ""),
+                   "by": actor,
+                   "date": now.strftime("%Y-%m-%d"),
+                   "time": now.strftime("%H:%M")})
+    save_events()
+
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -178,7 +225,26 @@ async def post_entry(req: Request, x_entry_key: str = Header(default=""), x_owne
              "time": now.strftime("%H:%M")}
     entries.append(entry)
     save_entries()
+    log_event("add", entry, entry["by"])
     return {"ok": True, "entry": entry, "count": len(entries)}
+
+@app.get("/events")
+def get_events():
+    return {"ok": True, "events": events}
+
+@app.post("/events")
+async def post_event(req: Request, x_entry_key: str = Header(default=""), x_owner_key: str = Header(default="")):
+    via_owner = bool(OWNER_KEY) and x_owner_key == OWNER_KEY
+    if not via_owner and ENTRY_KEY and x_entry_key != ENTRY_KEY:
+        raise HTTPException(403, "bad key")
+    body = await req.json()
+    entry = {"id": body.get("entry_id", ""),
+             "title": (body.get("title") or "").strip(),
+             "text": (body.get("text") or "").strip(),
+             "account": body.get("account", ""),
+             "section": body.get("section", "")}
+    log_event((body.get("kind") or "note").strip(), entry, (body.get("by") or "").strip())
+    return {"ok": True, "count": len(events)}
 
 @app.put("/entries/{eid}")
 async def put_entry(eid: str, req: Request, x_owner_key: str = Header(default="")):
@@ -192,6 +258,7 @@ async def put_entry(eid: str, req: Request, x_owner_key: str = Header(default=""
             if "text" in body:
                 e["text"] = (body.get("text") or "").strip()
             save_entries()
+            log_event("edit", e, "Yousef")
             return {"ok": True, "entry": e}
     raise HTTPException(404, "not found")
 
@@ -201,8 +268,10 @@ def del_entry(eid: str, x_owner_key: str = Header(default="")):
         raise HTTPException(403, "bad owner key")
     for i, e in enumerate(entries):
         if e["id"] == eid:
+            snapshot = dict(e)
             entries.pop(i)
             save_entries()
+            log_event("delete", snapshot, "Yousef")
             return {"ok": True, "removed": eid, "count": len(entries)}
     raise HTTPException(404, "not found")
 
