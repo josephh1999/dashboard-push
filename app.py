@@ -9,9 +9,11 @@ from cryptography.hazmat.primitives import serialization
 from pywebpush import webpush, WebPushException
 
 NOTIFY_SECRET = os.environ.get("NOTIFY_SECRET", "")
+ENTRY_KEY = os.environ.get("ENTRY_KEY", "")
 GH_TOKEN = os.environ.get("GH_TOKEN", "")
 GH_REPO = "josephh1999/dashboard-push"
 GH_FILE = "subs.json"
+GH_ENTRIES = "entries.json"
 
 # --- VAPID keys: fixed via env (survive restarts); generated only as fallback ---
 _priv_b64 = os.environ.get("VAPID_PRIVATE_B64", "")
@@ -78,6 +80,53 @@ def save_subs():
 
 load_subs()
 
+entries = []  # dashboard data entries (persisted to GitHub entries.json)
+
+def gh_get_file(name):
+    req = urllib.request.Request(
+        "https://api.github.com/repos/%s/contents/%s" % (GH_REPO, name),
+        headers=gh_headers())
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode())
+
+def gh_put_file(name, obj, message):
+    sha = None
+    try:
+        sha = gh_get_file(name).get("sha")
+    except Exception:
+        sha = None
+    body = {"message": message,
+            "content": base64.b64encode(json.dumps(obj, ensure_ascii=False).encode()).decode()}
+    if sha:
+        body["sha"] = sha
+    req = urllib.request.Request(
+        "https://api.github.com/repos/%s/contents/%s" % (GH_REPO, name),
+        data=json.dumps(body).encode(), headers=gh_headers(), method="PUT")
+    with urllib.request.urlopen(req, timeout=20) as r:
+        r.read()
+
+def load_entries():
+    if not GH_TOKEN:
+        return
+    try:
+        data = gh_get_file(GH_ENTRIES)
+        raw = base64.b64decode(data["content"]).decode()
+        entries.extend(json.loads(raw))
+    except Exception as e:
+        LAST["error"] = "load_entries: %s: %s" % (type(e).__name__, e)
+        LAST["at"] = int(time.time())
+
+def save_entries():
+    if not GH_TOKEN:
+        return
+    try:
+        gh_put_file(GH_ENTRIES, entries, "update entries")
+    except Exception as e:
+        LAST["error"] = "save_entries: %s: %s" % (type(e).__name__, e)
+        LAST["at"] = int(time.time())
+
+load_entries()
+
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -98,6 +147,36 @@ async def subscribe(req: Request):
     subs[ep] = data
     save_subs()
     return {"ok": True, "subs": len(subs)}
+
+@app.get("/entries")
+def get_entries():
+    return {"ok": True, "entries": entries}
+
+@app.post("/entries")
+async def post_entry(req: Request, x_entry_key: str = Header(default="")):
+    if ENTRY_KEY and x_entry_key != ENTRY_KEY:
+        raise HTTPException(403, "bad entry key")
+    body = await req.json()
+    text = (body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, "empty text")
+    from datetime import datetime
+    try:
+        from zoneinfo import ZoneInfo
+        now = datetime.now(ZoneInfo("America/New_York"))
+    except Exception:
+        now = datetime.now()
+    entry = {"id": "e%d" % int(time.time() * 1000),
+             "account": body.get("account", ""),
+             "section": body.get("section", ""),
+             "title": (body.get("title") or "").strip(),
+             "text": text,
+             "by": (body.get("by") or "").strip(),
+             "date": now.strftime("%Y-%m-%d"),
+             "time": now.strftime("%H:%M")}
+    entries.append(entry)
+    save_entries()
+    return {"ok": True, "entry": entry, "count": len(entries)}
 
 @app.post("/notify")
 async def notify(req: Request, x_notify_secret: str = Header(default="")):
