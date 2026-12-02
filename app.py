@@ -154,12 +154,13 @@ def get_entries():
     return {"ok": True, "entries": entries}
 
 @app.post("/entries")
-async def post_entry(req: Request, x_entry_key: str = Header(default="")):
-    if ENTRY_KEY and x_entry_key != ENTRY_KEY:
+async def post_entry(req: Request, x_entry_key: str = Header(default=""), x_owner_key: str = Header(default="")):
+    via_owner = bool(OWNER_KEY) and x_owner_key == OWNER_KEY
+    if not via_owner and ENTRY_KEY and x_entry_key != ENTRY_KEY:
         raise HTTPException(403, "bad entry key")
     body = await req.json()
     text = (body.get("text") or "").strip()
-    if not text:
+    if not text and not via_owner:
         raise HTTPException(400, "empty text")
     from datetime import datetime
     try:
