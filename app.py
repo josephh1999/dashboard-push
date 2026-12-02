@@ -10,6 +10,7 @@ from pywebpush import webpush, WebPushException
 
 NOTIFY_SECRET = os.environ.get("NOTIFY_SECRET", "")
 ENTRY_KEY = os.environ.get("ENTRY_KEY", "")
+OWNER_KEY = os.environ.get("OWNER_KEY", "")
 GH_TOKEN = os.environ.get("GH_TOKEN", "")
 GH_REPO = "josephh1999/dashboard-push"
 GH_FILE = "subs.json"
@@ -177,6 +178,32 @@ async def post_entry(req: Request, x_entry_key: str = Header(default="")):
     entries.append(entry)
     save_entries()
     return {"ok": True, "entry": entry, "count": len(entries)}
+
+@app.put("/entries/{eid}")
+async def put_entry(eid: str, req: Request, x_owner_key: str = Header(default="")):
+    if OWNER_KEY and x_owner_key != OWNER_KEY:
+        raise HTTPException(403, "bad owner key")
+    for e in entries:
+        if e["id"] == eid:
+            body = await req.json()
+            if "title" in body:
+                e["title"] = (body.get("title") or "").strip()
+            if "text" in body:
+                e["text"] = (body.get("text") or "").strip()
+            save_entries()
+            return {"ok": True, "entry": e}
+    raise HTTPException(404, "not found")
+
+@app.delete("/entries/{eid}")
+def del_entry(eid: str, x_owner_key: str = Header(default="")):
+    if OWNER_KEY and x_owner_key != OWNER_KEY:
+        raise HTTPException(403, "bad owner key")
+    for i, e in enumerate(entries):
+        if e["id"] == eid:
+            entries.pop(i)
+            save_entries()
+            return {"ok": True, "removed": eid, "count": len(entries)}
+    raise HTTPException(404, "not found")
 
 @app.post("/notify")
 async def notify(req: Request, x_notify_secret: str = Header(default="")):
