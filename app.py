@@ -14,16 +14,15 @@ _point = b"\x04" + _nums.x.to_bytes(32, "big") + _nums.y.to_bytes(32, "big")
 PUBKEY = b64urlencode(_point)
 if isinstance(PUBKEY, bytes):
     PUBKEY = PUBKEY.decode()
-PRIV_PEM = vapid.private_pem()
-
 subs = {}  # endpoint -> subscription dict (in-memory; page re-subscribes on every open)
+LAST = {"error": None, "at": None}
 
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 @app.get("/")
 def root():
-    return {"ok": True, "service": "dashboard-push", "subs": len(subs)}
+    return {"ok": True, "service": "dashboard-push", "subs": len(subs), "last_error": LAST}
 
 @app.get("/vapid-public-key")
 def pubkey():
@@ -49,14 +48,17 @@ async def notify(req: Request, x_notify_secret: str = Header(default="")):
     sent, gone = 0, []
     for ep, sub in list(subs.items()):
         try:
-            webpush(subscription_info=sub, data=payload, vapid_private_key=PRIV_PEM,
+            webpush(subscription_info=sub, data=payload, vapid_private_key=vapid,
                     vapid_claims={"sub": "mailto:Jalyazidiie@gmail.com"}, ttl=3600)
             sent += 1
         except WebPushException as e:
+            LAST["error"] = "WebPushException: %s (status %s)" % (e, getattr(e.response, "status_code", None))
+            LAST["at"] = int(time.time())
             if e.response is not None and e.response.status_code in (404, 410):
                 gone.append(ep)
-        except Exception:
-            pass
+        except Exception as e:
+            LAST["error"] = "%s: %s" % (type(e).__name__, e)
+            LAST["at"] = int(time.time())
     for ep in gone:
         subs.pop(ep, None)
-    return {"ok": True, "sent": sent, "removed": len(gone), "subs": len(subs)}
+    return {"ok": true, "sent": sent, "removed": len(gone), "subs": len(subs), "last_error": LAST}
