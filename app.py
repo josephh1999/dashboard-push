@@ -111,7 +111,8 @@ async def notify(req: Request, x_notify_secret: str = Header(default="")):
     for ep, sub in list(subs.items()):
         try:
             webpush(subscription_info=sub, data=payload, vapid_private_key=vapid,
-                    vapid_claims={"sub": "mailto:Jalyazidiie@gmail.com"}, ttl=3600)
+                    vapid_claims={"sub": "mailto:Jalyazidiie@gmail.com"}, ttl=86400,
+                    headers={"Urgency": "high"})
             sent += 1
         except WebPushException as e:
             LAST["error"] = "WebPushException: %s (status %s)" % (e, getattr(e.response, "status_code", None))
