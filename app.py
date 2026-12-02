@@ -186,6 +186,14 @@ def root():
 def pubkey():
     return {"key": PUBKEY}
 
+@app.get("/whoami")
+def whoami(x_owner_key: str = Header(default=""), x_entry_key: str = Header(default="")):
+    if OWNER_KEY and x_owner_key == OWNER_KEY:
+        return {"ok": True, "role": "owner"}
+    if ENTRY_KEY and x_entry_key == ENTRY_KEY:
+        return {"ok": True, "role": "instinct"}
+    raise HTTPException(401, "bad key")
+
 @app.post("/subscribe")
 async def subscribe(req: Request):
     data = await req.json()
