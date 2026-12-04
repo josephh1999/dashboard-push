@@ -175,7 +175,7 @@ def log_event(kind, entry, actor):
                    "time": now.strftime("%H:%M")})
     save_events()
 
-app = FastAPI()
+app = FastAPI(telemetry={"tracing": False, "metrics": False, "logs": False})
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 @app.get("/")
